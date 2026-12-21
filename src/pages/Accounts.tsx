@@ -11,11 +11,9 @@ import {
   Search,
   Trash2,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, useCallback } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
-import { request } from "../utils/request";
 import { useConfigStore } from "../stores/useConfigStore";
-import type { BucketValuation, QuotaValuationResponse } from "../utils/quotaValuation";
 import AccountGrid from "../components/accounts/AccountGrid";
 import AccountTable from "../components/accounts/AccountTable";
 import AddAccountDialog from "../components/accounts/AddAccountDialog";
@@ -53,8 +51,9 @@ function Accounts() {
     refreshQuota,
     reorderAccounts,
     updateAccountLabel,
+    valuationsMap,
+    fetchValuations,
   } = useAccountStore();
-  const [valuationsMap, setValuationsMap] = useState<Record<string, BucketValuation[]>>({});
   const [searchQuery, setSearchQuery] = useState('');
   const [filter, setFilter] = useState<FilterType>('all');
   const [isSearchExpanded, setIsSearchExpanded] = useState(false);
@@ -157,21 +156,6 @@ function Accounts() {
       return cols * rows;
     }
   }, [localPageSize, containerSize, viewMode, config?.quota_valuation?.enabled]);
-
-  const fetchValuations = useCallback(async () => {
-    try {
-      const res = await request<QuotaValuationResponse>('get_account_quota_valuations');
-      if (res?.accounts) {
-        const map: Record<string, BucketValuation[]> = {};
-        for (const item of res.accounts) {
-          map[item.account_id] = item.buckets;
-        }
-        setValuationsMap(map);
-      }
-    } catch {
-      // 容错降级
-    }
-  }, []);
 
   useEffect(() => {
     void fetchValuations();

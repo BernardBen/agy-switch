@@ -309,6 +309,10 @@ function TokenCard({
     );
 }
 
+let cachedDashboardUsage: LocalTokenUsageSummary | null = null;
+let cachedDashboardPricing: ApiPricingSnapshot | null = null;
+let cachedDashboardUpdatedAt: number | null = null;
+
 function Dashboard() {
     const config = useConfigStore(state => state.config);
     const visibleCards = dashboardCards(config?.dashboard?.cards);
@@ -330,15 +334,15 @@ function Dashboard() {
         '7d': t('local_dashboard.last_7_days'),
         '30d': t('local_dashboard.last_30_days'),
     };
-    const [usage, setUsage] = useState<LocalTokenUsageSummary | null>(null);
-    const [pricing, setPricing] = useState<ApiPricingSnapshot | null>(null);
+    const [usage, setUsage] = useState<LocalTokenUsageSummary | null>(() => cachedDashboardUsage);
+    const [pricing, setPricing] = useState<ApiPricingSnapshot | null>(() => cachedDashboardPricing);
     const [range, setRange] = useState<RangeKey>('today');
     const [modelViewMode, setModelViewMode] = useState<'tokens' | 'cost'>('cost');
     const [hoveredDonutModel, setHoveredDonutModel] = useState<string | null>(null);
-    const [loading, setLoading] = useState(true);
+    const [loading, setLoading] = useState(() => !cachedDashboardUsage);
     const [error, setError] = useState<string | null>(null);
     const [hoveredPoint, setHoveredPoint] = useState<TokenChartPoint | null>(null);
-    const [lastUpdatedAt, setLastUpdatedAt] = useState<number | null>(null);
+    const [lastUpdatedAt, setLastUpdatedAt] = useState<number | null>(() => cachedDashboardUpdatedAt);
     const [editingPriceModel, setEditingPriceModel] = useState<string | null>(null);
     const [customInputPrice, setCustomInputPrice] = useState('');
     const [customOutputPrice, setCustomOutputPrice] = useState('');
@@ -372,6 +376,7 @@ function Dashboard() {
                 { model: editingPriceModel.trim(), input, output, cached },
             ];
             const updatedSnapshot = await invoke<ApiPricingSnapshot>('save_custom_model_pricing', { prices: next });
+            cachedDashboardPricing = updatedSnapshot;
             setPricing(updatedSnapshot);
             setEditingPriceModel(null);
             showToast(t('local_dashboard.custom_price_saved', '已保存自定义模型价格'), 'success');
@@ -389,8 +394,11 @@ function Dashboard() {
         setError(null);
         try {
             const result = await invoke<LocalTokenUsageSummary>('get_local_token_usage');
+            const now = Date.now();
+            cachedDashboardUsage = result;
+            cachedDashboardUpdatedAt = now;
             setUsage(result);
-            setLastUpdatedAt(Date.now());
+            setLastUpdatedAt(now);
             if (notify) {
                 const dataTime = result.last_activity
                     ? t('local_dashboard.toast_data_time', { time: formatTime(result.last_activity * 1000, locale) })
@@ -410,6 +418,7 @@ function Dashboard() {
     const fetchPricing = useCallback(async () => {
         try {
             const result = await invoke<ApiPricingSnapshot>('get_api_pricing');
+            cachedDashboardPricing = result;
             setPricing(result);
         } catch (fetchError) {
             console.warn('API pricing unavailable:', fetchError);
@@ -693,7 +702,7 @@ function Dashboard() {
 
     return (
         <div className="h-full w-full overflow-y-auto">
-            <div className="mx-auto flex min-h-full max-w-7xl flex-col gap-2 p-3 lg:h-full lg:min-h-0 lg:p-4">
+            <div className="mx-auto flex min-h-full max-w-7xl flex-col gap-3 p-3 pb-6 lg:p-4 lg:pb-8">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="min-w-0">
                         <h1 className="flex items-center gap-2 text-xl font-bold text-gray-900 dark:text-base-content">
@@ -942,7 +951,7 @@ function Dashboard() {
                     </section>
                 </div>
 
-                <section className="overflow-hidden rounded-2xl border border-gray-100 bg-white shadow-sm dark:border-base-200 dark:bg-base-100 lg:flex lg:min-h-[200px] lg:flex-1 lg:flex-col">
+                <section className="overflow-hidden rounded-2xl border border-gray-100 bg-white shadow-sm dark:border-base-200 dark:bg-base-100">
                     <div className="flex shrink-0 items-center justify-between border-b border-gray-100 px-4 py-2.5 dark:border-base-200">
                         <div>
                             <h2 className="flex items-center gap-2 text-sm font-semibold text-gray-900 dark:text-base-content">
@@ -953,7 +962,7 @@ function Dashboard() {
                         </div>
                         <span className="text-[11px] text-gray-400 dark:text-gray-500">{t('local_dashboard.model_count', { count: modelsForRange.length })}</span>
                     </div>
-                    <div className="max-h-[240px] overflow-y-auto overflow-x-auto lg:min-h-0 lg:flex-1 lg:max-h-none">
+                    <div className="overflow-x-auto">
                         <table className="w-full min-w-[560px] text-left text-xs">
                             <thead className="sticky top-0 z-10 bg-gray-50 text-[10px] uppercase text-gray-500 shadow-[0_1px_0_0_rgba(0,0,0,0.06)] dark:bg-slate-800 dark:text-gray-300">
                                 <tr>

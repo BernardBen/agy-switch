@@ -28,26 +28,22 @@ interface ModelOption {
 const BASELINE_CANONICAL_MODELS: ModelOption[] = [
     { id: 'gemini-pro-orchestrator', label: 'Orchestrator (Carbon)', group: 'gemini', iconType: 'gemini', tag: 'ORCH' },
     { id: 'gemini-pro-orchestrator-argon', label: 'Orchestrator (Argon)', group: 'gemini', iconType: 'gemini', tag: 'ORCH' },
-    { id: 'gemini-4-carbon', label: 'Gemini 4 Carbon', group: 'gemini', iconType: 'gemini', tag: 'PRO' },
-    { id: 'gemini-4-argon', label: 'Gemini 4 Argon', group: 'gemini', iconType: 'gemini', tag: 'PRO' },
-    { id: 'gemini-4-neon', label: 'Gemini 4 Neon', group: 'gemini', iconType: 'gemini', tag: 'PRO' },
+    { id: 'gemini-4-neon', label: 'Gemini Neon', group: 'gemini', iconType: 'gemini', tag: 'PRO' },
     { id: 'gemini-helium', label: 'Gemini Helium', group: 'gemini', iconType: 'gemini', tag: 'FLASH' },
-    { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen', group: 'gemini', iconType: 'gemini', tag: 'FLASH' },
-    { id: 'gemini-3.1-pro', label: 'Gemini 3.1 Pro', group: 'gemini', iconType: 'gemini', tag: 'PRO' },
-    { id: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash', group: 'gemini', iconType: 'gemini', tag: 'FLASH' },
-    { id: 'gemini-3.5-flash', label: 'Gemini 3.5 Flash', group: 'gemini', iconType: 'gemini', tag: 'FLASH' },
-    { id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash Lite', group: 'gemini', iconType: 'gemini', tag: 'LITE' },
-    { id: 'gemini-3-flash', label: 'Gemini 3 Flash', group: 'gemini', iconType: 'gemini', tag: 'FLASH' },
-    { id: 'gemini-3.1-flash-lite', label: 'Gemini 3.1 Flash Lite', group: 'gemini', iconType: 'gemini', tag: 'LITE' },
-    { id: 'gemini-2.5-pro', label: 'Gemini 2.5 Pro', group: 'gemini', iconType: 'gemini', tag: 'PRO' },
-    { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash', group: 'gemini', iconType: 'gemini', tag: 'FLASH' },
-    { id: 'gemini-3.1-flash-image', label: 'Gemini 3.1 Flash Image', group: 'gemini', iconType: 'gemini', tag: 'IMAGE' },
+    { id: 'gemini-4-carbon', label: 'Gemini Carbon', group: 'gemini', iconType: 'gemini', tag: 'PRO' },
+    { id: 'gemini-4-argon', label: 'Gemini Argon', group: 'gemini', iconType: 'gemini', tag: 'PRO' },
+    { id: 'gemini-4-hydrogen', label: 'Gemini Hydrogen', group: 'gemini', iconType: 'gemini', tag: 'FLASH' },
     { id: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5 (Thinking)', group: 'claude', iconType: 'claude', tag: 'SONNET' },
     { id: 'claude-opus-5-5', label: 'Claude Opus 5.5 (Thinking)', group: 'claude', iconType: 'claude', tag: 'OPUS' },
     { id: 'claude-sonnet-4-6', label: 'Claude Sonnet 4.6 (Thinking)', group: 'claude', iconType: 'claude', tag: 'SONNET' },
     { id: 'claude-opus-4-6-thinking', label: 'Claude Opus 4.6 (Thinking)', group: 'claude', iconType: 'claude', tag: 'OPUS' },
     { id: 'gpt-oss-120b', label: 'GPT-OSS 120B', group: 'other', iconType: 'bot', tag: 'OPENAI' },
 ];
+
+// Antigravity 已不再主打的 Gemini 2.x / 3.x 旧代模型（默认折叠隐藏，避免干扰）
+function isLegacyGeminiModel(id: string): boolean {
+    return /^gemini-[23](?:\.[0-9]+)?-/.test(id.toLowerCase());
+}
 
 function detectModelGroup(id: string): 'gemini' | 'claude' | 'other' {
     const lower = id.toLowerCase();
@@ -154,11 +150,20 @@ export default function ModelDisplaySettings({ onClose, embedded = false }: Mode
         }
 
         const hasLive = liveMap.size > 0;
-        const map = new Map<string, ModelOption>(liveMap);
+        const map = new Map<string, ModelOption>();
 
-        // 2. 当有账号实时模型时，默认仅展示实时模型 + 已勾选模型，避免被大量历史兜底模型干扰；
-        //    无实时模型或用户展开全部时再补齐基准兜底模型。
+        // 1.5 默认过滤掉 Google 接口残留的 Gemini 2.x/3.x 旧代模型（除非已勾选或用户展开全部）
         let hiddenFallback = 0;
+        for (const [id, item] of liveMap) {
+            if (!showFallbackModels && isLegacyGeminiModel(id) && !currentPinned.includes(id)) {
+                hiddenFallback += 1;
+                continue;
+            }
+            map.set(id, item);
+        }
+
+        // 2. 当有账号实时模型时，默认仅展示当前代实时模型 + 已勾选模型；
+        //    无实时模型或用户展开全部时再补齐基准兜底模型。
         for (const [id, bm] of baselineMap) {
             if (map.has(id)) continue;
             if (!hasLive || showFallbackModels || currentPinned.includes(id)) {

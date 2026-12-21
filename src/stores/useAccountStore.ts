@@ -2,15 +2,19 @@ import { create } from 'zustand';
 import { Account } from '../types/account';
 import * as accountService from '../services/accountService';
 import { mergeVisibleOrder } from '../utils/accountOrder';
+import { request } from '../utils/request';
+import type { BucketValuation, QuotaValuationResponse } from '../utils/quotaValuation';
 
 interface AccountState {
     accounts: Account[];
     currentAccount: Account | null;
+    valuationsMap: Record<string, BucketValuation[]>;
     loading: boolean;
     error: string | null;
 
     // Actions
     fetchAccounts: () => Promise<void>;
+    fetchValuations: () => Promise<void>;
     fetchCurrentAccount: () => Promise<void>;
     addAccount: (email: string, refreshToken: string) => Promise<void>;
     deleteAccount: (accountId: string) => Promise<void>;
@@ -33,8 +37,24 @@ interface AccountState {
 export const useAccountStore = create<AccountState>((set, get) => ({
     accounts: [],
     currentAccount: null,
+    valuationsMap: {},
     loading: false,
     error: null,
+
+    fetchValuations: async () => {
+        try {
+            const res = await request<QuotaValuationResponse>('get_account_quota_valuations');
+            if (res?.accounts) {
+                const map: Record<string, BucketValuation[]> = {};
+                for (const item of res.accounts) {
+                    map[item.account_id] = item.buckets;
+                }
+                set({ valuationsMap: map });
+            }
+        } catch {
+            // 容错降级
+        }
+    },
 
     fetchAccounts: async () => {
         set({ loading: true, error: null });
@@ -48,6 +68,7 @@ export const useAccountStore = create<AccountState>((set, get) => ({
                 })
             ]);
             set({ accounts, currentAccount, loading: false });
+            void get().fetchValuations();
         } catch (error) {
             console.error('[Store] Fetch accounts failed:', error);
             set({ error: String(error), loading: false });
