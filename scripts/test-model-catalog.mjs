@@ -30,10 +30,15 @@ test('Gemini 4 effort tiers fold into their canonical model', () => {
   assert.equal(getCanonicalModelDisplayName('gemini-4-carbon-high'), 'Gemini 4 Carbon');
   assert.equal(getCanonicalModelDisplayName('gemini-4-argon-high'), 'Gemini 4 Argon');
   assert.equal(getCanonicalModelDisplayName('gemini-4-hydrogen-xhigh'), 'Gemini 4 Hydrogen');
-  for (const id of ['gemini-4-neon-xhigh', 'gemini-4-neon-high', 'gemini-4-neon']) {
+  for (const id of ['gemini-4-neon-xhigh', 'gemini-4-neon-high', 'gemini-4-neon', 'gemini-neon-high', 'gemini-neon-medium', 'gemini-neon']) {
     assert.equal(getCanonicalModelKey(id), 'gemini-4-neon', id);
     assert.equal(categorizeModel(id), 'gemini-pro', id);
   }
+  for (const id of ['gemini-helium-high', 'gemini-helium-medium', 'gemini-helium-low', 'gemini-helium']) {
+    assert.equal(getCanonicalModelKey(id), 'gemini-helium', id);
+    assert.equal(categorizeModel(id), 'gemini-flash', id);
+  }
+  assert.equal(getCanonicalModelDisplayName('gemini-helium-high'), 'Gemini Helium');
   assert.equal(getCanonicalModelDisplayName('gemini-4-neon-xhigh'), 'Gemini 4 Neon');
   assert.equal(getCanonicalModelSublabel('gemini-4-neon'), 'Shared quota pool: High / XHigh');
   assert.equal(findQuotaModel([{ name: 'gemini-3.1-pro-high' }, { name: 'gemini-4-neon-high' }], 'gemini-pro').name, 'gemini-4-neon-high');

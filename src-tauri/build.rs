@@ -58,6 +58,8 @@ const COMMANDS: &[&str] = &[
     "get_local_token_usage",
     "get_menu_bar_usage",
     "get_api_pricing",
+    "get_custom_model_pricing",
+    "save_custom_model_pricing",
     "get_exchange_rate",
     "get_account_quota_valuations",
     "get_quota_cycle_history",

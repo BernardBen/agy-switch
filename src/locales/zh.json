@@ -108,7 +108,12 @@
     "priced_subtotal": "部分估算",
     "total_cost": "预估费用",
     "cost_details": "明细",
-    "quota_used_carbon": "Carbon 周额度已用"
+    "quota_used_carbon": "Carbon 周额度已用",
+    "custom_price_title": "自定义模型单价 ($ / 1M Tokens)",
+    "custom_price_saved": "已保存自定义模型价格",
+    "invalid_price": "请输入有效的非负数字单价",
+    "edit_custom_price": "点击自定义该模型单价",
+    "click_to_set_price": "点击为该模型设置自定义单价"
   },
   "local_settings": {
     "title": "设置",

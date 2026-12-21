@@ -12,7 +12,7 @@ const EXCHANGE_RATE_API_URL: &str = "https://open.er-api.com/v6/latest/USD";
 // Same response shape; only tried when the primary request fails.
 const EXCHANGE_RATE_FALLBACK_URL: &str = "https://allratestoday.com/api/open/latest/USD";
 const CACHE_TTL_SECONDS: i64 = 24 * 60 * 60;
-const PARSER_REVISION: u32 = 5;
+const PARSER_REVISION: u32 = 6;
 const DEFAULT_USD_TO_CNY: f64 = 7.25;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -51,6 +51,7 @@ pub async fn get_api_pricing() -> Result<ApiPricingSnapshot, String> {
         if cached.parser_revision == PARSER_REVISION && now.saturating_sub(cached.fetched_at) < CACHE_TTL_SECONDS && !cached.prices.is_empty() {
             cached.stale = false;
             cached.warning = None;
+            apply_custom_prices(&mut cached.prices);
             return Ok(cached);
         }
     }
@@ -100,11 +101,10 @@ pub async fn get_api_pricing() -> Result<ApiPricingSnapshot, String> {
     for price in prices {
         unique_prices.insert(price.model.to_ascii_lowercase(), price);
     }
-    let combined_prices: Vec<ApiPricing> = unique_prices.into_values().collect();
-
-    let snapshot = ApiPricingSnapshot {
+    let mut combined_prices: Vec<ApiPricing> = unique_prices.into_values().collect();
+    let base_snapshot = ApiPricingSnapshot {
         parser_revision: PARSER_REVISION,
-        prices: combined_prices,
+        prices: combined_prices.clone(),
         fetched_at: now,
         stale: !warnings.is_empty(),
         source: if warnings.is_empty() {
@@ -114,8 +114,12 @@ pub async fn get_api_pricing() -> Result<ApiPricingSnapshot, String> {
         },
         warning: (!warnings.is_empty()).then(|| warnings.join("；")),
     };
-    write_cache(&snapshot);
-    Ok(snapshot)
+    write_cache(&base_snapshot);
+    apply_custom_prices(&mut combined_prices);
+    Ok(ApiPricingSnapshot {
+        prices: combined_prices,
+        ..base_snapshot
+    })
 }
 
 async fn fetch_page(client: &reqwest::Client, url: &str) -> Result<String, String> {
@@ -135,6 +139,80 @@ fn cache_path() -> Option<PathBuf> {
     let root = std::env::var_os("ABV_DATA_DIR").filter(|path| !path.to_string_lossy().trim().is_empty()).map(PathBuf::from)
         .or_else(|| dirs::home_dir().map(|home| home.join(".antigravity_tools")))?;
     Some(root.join("api_pricing.json"))
+}
+
+fn custom_pricing_path() -> Option<PathBuf> {
+    let root = std::env::var_os("ABV_DATA_DIR").filter(|path| !path.to_string_lossy().trim().is_empty()).map(PathBuf::from)
+        .or_else(|| dirs::home_dir().map(|home| home.join(".antigravity_tools")))?;
+    Some(root.join("custom_model_pricing.json"))
+}
+
+pub fn load_custom_model_pricing() -> Vec<ApiPricing> {
+    let Some(path) = custom_pricing_path() else {
+        return Vec::new();
+    };
+    let Ok(bytes) = fs::read(path) else {
+        return Vec::new();
+    };
+    serde_json::from_slice::<Vec<ApiPricing>>(&bytes)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|p| {
+            !p.model.trim().is_empty()
+                && [p.input, p.output, p.cached]
+                    .iter()
+                    .all(|v| v.is_finite() && *v >= 0.0)
+        })
+        .collect()
+}
+
+pub async fn save_custom_model_pricing(prices: Vec<ApiPricing>) -> Result<ApiPricingSnapshot, String> {
+    let cleaned: Vec<ApiPricing> = prices
+        .into_iter()
+        .filter_map(|p| {
+            let model = p.model.trim().to_string();
+            if model.is_empty() {
+                return None;
+            }
+            if ![p.input, p.output, p.cached]
+                .iter()
+                .all(|v| v.is_finite() && *v >= 0.0)
+            {
+                return None;
+            }
+            Some(ApiPricing {
+                model,
+                input: p.input,
+                output: p.output,
+                cached: p.cached,
+            })
+        })
+        .collect();
+    let path = custom_pricing_path().ok_or_else(|| "Unable to resolve data directory".to_string())?;
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    let bytes = serde_json::to_vec_pretty(&cleaned).map_err(|e| e.to_string())?;
+    crate::utils::fs::write_atomic(&path, &bytes).map_err(|e| e.to_string())?;
+    if let Some(snapshot) = cached_pricing() {
+        return Ok(snapshot);
+    }
+    get_api_pricing().await
+}
+
+fn apply_custom_prices(prices: &mut Vec<ApiPricing>) {
+    let custom = load_custom_model_pricing();
+    if custom.is_empty() {
+        return;
+    }
+    let mut map = BTreeMap::new();
+    for price in prices.drain(..) {
+        map.insert(price.model.to_ascii_lowercase(), price);
+    }
+    for price in custom {
+        map.insert(price.model.to_ascii_lowercase(), price);
+    }
+    *prices = map.into_values().collect();
 }
 
 fn exchange_rate_cache_path() -> Option<PathBuf> {
@@ -287,6 +365,7 @@ pub fn builtin_fallback_prices() -> Vec<ApiPricing> {
         ApiPricing { model: "gemini-4-argon".into(), input: carbon_input, output: carbon_output, cached: carbon_cached },
         ApiPricing { model: "gemini-4-hydrogen".into(), input: 1.50, output: 7.50, cached: 0.075 },
         ApiPricing { model: "gemini-4-neon".into(), input: 3.00, output: 15.00, cached: 0.15 },
+        ApiPricing { model: "gemini-helium".into(), input: 1.50, output: 7.50, cached: 0.075 },
         ApiPricing { model: "gemini-3.8-flash".into(), input: flash_input, output: flash_output, cached: flash_cached },
         ApiPricing { model: "gemini-3.6-flash".into(), input: flash_input, output: flash_output, cached: flash_cached },
         ApiPricing { model: "gemini-3.5-flash-lite".into(), input: 0.30, output: 2.50, cached: 0.03 },
@@ -314,11 +393,14 @@ pub fn builtin_fallback_prices() -> Vec<ApiPricing> {
 pub fn cached_pricing() -> Option<ApiPricingSnapshot> {
     if let Some(mut snapshot) = read_cache() {
         snapshot.stale = snapshot.parser_revision != PARSER_REVISION || Utc::now().timestamp().saturating_sub(snapshot.fetched_at) >= CACHE_TTL_SECONDS;
+        apply_custom_prices(&mut snapshot.prices);
         return Some(snapshot);
     }
+    let mut prices = builtin_fallback_prices();
+    apply_custom_prices(&mut prices);
     Some(ApiPricingSnapshot {
         parser_revision: PARSER_REVISION,
-        prices: builtin_fallback_prices(),
+        prices,
         fetched_at: Utc::now().timestamp(),
         stale: true,
         source: "内置价格兜底".to_string(),

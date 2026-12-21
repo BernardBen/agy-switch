@@ -343,6 +343,8 @@ pub fn run() {
             commands::get_local_token_usage,
             commands::get_menu_bar_usage,
             commands::get_api_pricing,
+            commands::get_custom_model_pricing,
+            commands::save_custom_model_pricing,
             commands::get_exchange_rate,
             commands::get_account_quota_valuations,
             commands::get_quota_cycle_history,

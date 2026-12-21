@@ -23,7 +23,7 @@ export default function UpdateSettings() {
             <span className="text-gray-500">{t('updater.current_version')} {updateInfo?.current_version || runningVersion}</span>
             <label className="flex cursor-pointer items-center gap-2"><input type="checkbox" disabled={!config} checked={startup} onChange={event => { if (!config) return; const next = event.target.checked; setStartup(next); void saveConfig({ ...config, check_updates_on_startup: next }, true).catch(() => setStartup(config.check_updates_on_startup !== false)); }} className="accent-blue-600" />{t('updater.startup')}</label>
         </div>
-        {(error || configError) && <p role="alert" className="mt-3 text-xs text-red-600">{t('updater.failed')}</p>}
+        {(error || configError) && <p role="alert" className="mt-3 text-xs text-red-600">{t('updater.failed')}{error ? ` (${error})` : ''}</p>}
         {updateInfo && <p role="status" className="mt-3 text-xs">{updateInfo.has_update ? <button onClick={() => setDialogOpen(true)} className="text-blue-600 hover:underline">{t('updater.available', { version: updateInfo.latest_version })}</button> : t('updater.latest')}</p>}
     </section>;
 }

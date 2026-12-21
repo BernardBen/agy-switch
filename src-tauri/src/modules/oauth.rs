@@ -909,8 +909,13 @@ mod tests {
 
     #[test]
     fn test_get_auth_url_requests_aicode_scope() {
-        let (url, _) =
-            get_auth_url_with_client("http://localhost:8080/callback", "s", "c", None).unwrap();
+        let (url, _, _) = prepare_auth_url(
+            "http://localhost:8080/callback",
+            "s",
+            "c",
+            Some(LEGACY_CLIENT_KEY),
+        )
+        .unwrap();
         let url = url::Url::parse(&url).unwrap();
         let scope = url
             .query_pairs()

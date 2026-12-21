@@ -339,7 +339,48 @@ function Dashboard() {
     const [error, setError] = useState<string | null>(null);
     const [hoveredPoint, setHoveredPoint] = useState<TokenChartPoint | null>(null);
     const [lastUpdatedAt, setLastUpdatedAt] = useState<number | null>(null);
+    const [editingPriceModel, setEditingPriceModel] = useState<string | null>(null);
+    const [customInputPrice, setCustomInputPrice] = useState('');
+    const [customOutputPrice, setCustomOutputPrice] = useState('');
+    const [customCachedPrice, setCustomCachedPrice] = useState('');
+    const [savingCustomPrice, setSavingCustomPrice] = useState(false);
     const fetchInFlight = useRef(false);
+
+    const openPriceEditor = useCallback((modelName: string) => {
+        const current = findModelPricing(modelName, pricing);
+        setEditingPriceModel(modelName);
+        setCustomInputPrice(current ? String(current.input) : '');
+        setCustomOutputPrice(current ? String(current.output) : '');
+        setCustomCachedPrice(current ? String(current.cached) : '0');
+    }, [pricing]);
+
+    const handleSaveCustomPrice = useCallback(async () => {
+        if (!editingPriceModel) return;
+        const input = Number(customInputPrice);
+        const output = Number(customOutputPrice);
+        const cached = customCachedPrice.trim() === '' ? 0 : Number(customCachedPrice);
+        if (![input, output, cached].every(v => Number.isFinite(v) && v >= 0)) {
+            showToast(t('local_dashboard.invalid_price', '请输入有效的非负数字单价'), 'error');
+            return;
+        }
+        setSavingCustomPrice(true);
+        try {
+            const existing = await invoke<ApiPricingEntry[]>('get_custom_model_pricing');
+            const key = editingPriceModel.trim().toLowerCase();
+            const next = [
+                ...existing.filter(item => item.model.trim().toLowerCase() !== key),
+                { model: editingPriceModel.trim(), input, output, cached },
+            ];
+            const updatedSnapshot = await invoke<ApiPricingSnapshot>('save_custom_model_pricing', { prices: next });
+            setPricing(updatedSnapshot);
+            setEditingPriceModel(null);
+            showToast(t('local_dashboard.custom_price_saved', '已保存自定义模型价格'), 'success');
+        } catch (err) {
+            showToast(String(err), 'error');
+        } finally {
+            setSavingCustomPrice(false);
+        }
+    }, [customCachedPrice, customInputPrice, customOutputPrice, editingPriceModel, t]);
 
     const fetchUsage = useCallback(async (notify = false) => {
         if (fetchInFlight.current) return;
@@ -901,8 +942,8 @@ function Dashboard() {
                     </section>
                 </div>
 
-                <section className="overflow-hidden rounded-2xl border border-gray-100 bg-white shadow-sm dark:border-base-200 dark:bg-base-100 lg:flex lg:min-h-[160px] lg:flex-1 lg:flex-col">
-                    <div className="flex shrink-0 items-center justify-between border-b border-gray-100 px-4 py-2 dark:border-base-200">
+                <section className="overflow-hidden rounded-2xl border border-gray-100 bg-white shadow-sm dark:border-base-200 dark:bg-base-100 lg:flex lg:min-h-[200px] lg:flex-1 lg:flex-col">
+                    <div className="flex shrink-0 items-center justify-between border-b border-gray-100 px-4 py-2.5 dark:border-base-200">
                         <div>
                             <h2 className="flex items-center gap-2 text-sm font-semibold text-gray-900 dark:text-base-content">
                                 <Cpu className="h-4 w-4 text-blue-500" />
@@ -912,53 +953,115 @@ function Dashboard() {
                         </div>
                         <span className="text-[11px] text-gray-400 dark:text-gray-500">{t('local_dashboard.model_count', { count: modelsForRange.length })}</span>
                     </div>
-                    <div className="max-h-[142px] overflow-y-auto lg:min-h-0 lg:flex-1 lg:max-h-none">
-                        <div className="overflow-x-auto">
-                            <table className="w-full min-w-[560px] text-left text-xs">
-                                <thead className="bg-gray-50 text-[10px] uppercase text-gray-500 dark:bg-slate-800 dark:text-gray-300">
-                                    <tr>
-                                        <th className="px-4 py-1.5 font-medium">{t('local_dashboard.model')}</th>
-                                        <th className="px-4 py-1.5 text-right font-medium">{t('local_dashboard.estimated_cost')}</th>
-                                        <th className="px-4 py-1.5 text-right font-medium">{t('local_dashboard.total_tokens_column')}</th>
-                                        <th className="px-4 py-1.5 text-right font-medium">{t('local_dashboard.input_short')}</th>
-                                        <th className="px-4 py-1.5 text-right font-medium">{t('local_dashboard.output_short')}</th>
-                                        <th className="px-4 py-1.5 text-right font-medium">{t('local_dashboard.request_count')}</th>
+                    <div className="max-h-[240px] overflow-y-auto overflow-x-auto lg:min-h-0 lg:flex-1 lg:max-h-none">
+                        <table className="w-full min-w-[560px] text-left text-xs">
+                            <thead className="sticky top-0 z-10 bg-gray-50 text-[10px] uppercase text-gray-500 shadow-[0_1px_0_0_rgba(0,0,0,0.06)] dark:bg-slate-800 dark:text-gray-300">
+                                <tr>
+                                    <th className="px-4 py-2 font-medium">{t('local_dashboard.model')}</th>
+                                    <th className="px-4 py-2 text-right font-medium">{t('local_dashboard.estimated_cost')}</th>
+                                    <th className="px-4 py-2 text-right font-medium">{t('local_dashboard.total_tokens_column')}</th>
+                                    <th className="px-4 py-2 text-right font-medium">{t('local_dashboard.input_short')}</th>
+                                    <th className="px-4 py-2 text-right font-medium">{t('local_dashboard.output_short')}</th>
+                                    <th className="px-4 py-2 text-right font-medium">{t('local_dashboard.request_count')}</th>
+                                </tr>
+                            </thead>
+                            <tbody className="divide-y divide-gray-100 dark:divide-base-200">
+                                {modelCostList.map((model) => (
+                                    <tr key={model.model} className="text-gray-700 dark:text-gray-300">
+                                        <td className="max-w-[300px] truncate px-4 py-2 font-medium" title={model.model}>
+                                            <div className="flex items-center gap-1.5">
+                                                <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: model.color }} />
+                                                <span className="truncate">{model.model}</span>
+                                            </div>
+                                        </td>
+                                        <td className="px-4 py-2 text-right font-mono font-medium text-amber-600 dark:text-amber-400">
+                                            {model.isPriced ? (
+                                                <button
+                                                    type="button"
+                                                    onClick={() => openPriceEditor(model.model)}
+                                                    className="hover:underline"
+                                                    title={t('local_dashboard.edit_custom_price', '点击自定义该模型单价')}
+                                                >
+                                                    {formatUsd(model.costUsd)}
+                                                </button>
+                                            ) : (
+                                                <button
+                                                    type="button"
+                                                    onClick={() => openPriceEditor(model.model)}
+                                                    className="text-amber-600/90 hover:text-amber-700 dark:text-amber-400 underline decoration-dashed underline-offset-2"
+                                                    title={t('local_dashboard.click_to_set_price', '点击为该模型设置自定义单价')}
+                                                >
+                                                    {t('local_dashboard.unpriced')}
+                                                </button>
+                                            )}
+                                        </td>
+                                        <td className="px-4 py-2 text-right font-mono">{formatTokens(model.total_tokens, locale)}</td>
+                                        <td className="px-4 py-2 text-right font-mono text-indigo-500">{formatTokens(model.input_tokens, locale)}</td>
+                                        <td className="px-4 py-2 text-right font-mono text-purple-500">{formatTokens(model.output_tokens, locale)}</td>
+                                        <td className="px-4 py-2 text-right font-mono">{formatTokens(model.request_count, locale)}</td>
                                     </tr>
-                                </thead>
-                                <tbody className="divide-y divide-gray-100 dark:divide-base-200">
-                                    {modelCostList.map((model) => (
-                                        <tr key={model.model} className="text-gray-700 dark:text-gray-300">
-                                            <td className="max-w-[300px] truncate px-4 py-1.5 font-medium" title={model.model}>
-                                                <div className="flex items-center gap-1.5">
-                                                    <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: model.color }} />
-                                                    <span className="truncate">{model.model}</span>
-                                                </div>
-                                            </td>
-                                            <td className="px-4 py-1.5 text-right font-mono font-medium text-amber-600 dark:text-amber-400">
-                                                {model.isPriced ? (
-                                                    formatUsd(model.costUsd)
-                                                ) : (
-                                                    <span className="text-gray-400 dark:text-gray-500" title={t('local_dashboard.pricing_unavailable')}>
-                                                        {t('local_dashboard.unpriced')}
-                                                    </span>
-                                                )}
-                                            </td>
-                                            <td className="px-4 py-1.5 text-right font-mono">{formatTokens(model.total_tokens, locale)}</td>
-                                            <td className="px-4 py-1.5 text-right font-mono text-indigo-500">{formatTokens(model.input_tokens, locale)}</td>
-                                            <td className="px-4 py-1.5 text-right font-mono text-purple-500">{formatTokens(model.output_tokens, locale)}</td>
-                                            <td className="px-4 py-1.5 text-right font-mono">{formatTokens(model.request_count, locale)}</td>
-                                        </tr>
-                                    ))}
-                                </tbody>
-                            </table>
-                            {!loading && !modelsForRange.length && (
-                                <div className="px-4 py-8 text-center text-xs text-gray-400 dark:text-gray-500">
-                                    {t('local_dashboard.no_token_records')}
-                                </div>
-                            )}
-                        </div>
+                                ))}
+                            </tbody>
+                        </table>
+                        {!loading && !modelsForRange.length && (
+                            <div className="px-4 py-8 text-center text-xs text-gray-400 dark:text-gray-500">
+                                {t('local_dashboard.no_token_records')}
+                            </div>
+                        )}
                     </div>
                 </section>
+                {editingPriceModel && (
+                    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onClick={() => setEditingPriceModel(null)}>
+                        <div className="w-full max-w-md rounded-2xl border border-gray-200 bg-white p-5 shadow-xl dark:border-slate-700 dark:bg-slate-900" onClick={e => e.stopPropagation()}>
+                            <h3 className="text-sm font-semibold text-gray-900 dark:text-gray-100">
+                                {t('local_dashboard.custom_price_title', '自定义模型单价 ($ / 1M Tokens)')}
+                            </h3>
+                            <p className="mt-1 truncate font-mono text-xs text-gray-500 dark:text-gray-400" title={editingPriceModel}>{editingPriceModel}</p>
+                            <div className="mt-3 flex flex-wrap gap-1.5">
+                                {[
+                                    { label: 'Neon ($3/$15/$0.15)', input: '3', output: '15', cached: '0.15' },
+                                    { label: 'Helium/Hydrogen ($1.5/$7.5/$0.075)', input: '1.5', output: '7.5', cached: '0.075' },
+                                    { label: 'Carbon ($4/$20/$0.2)', input: '4', output: '20', cached: '0.2' },
+                                ].map(preset => (
+                                    <button
+                                        key={preset.label}
+                                        type="button"
+                                        onClick={() => {
+                                            setCustomInputPrice(preset.input);
+                                            setCustomOutputPrice(preset.output);
+                                            setCustomCachedPrice(preset.cached);
+                                        }}
+                                        className="rounded-lg border border-gray-200 bg-gray-50 px-2 py-1 text-[11px] text-gray-600 hover:bg-gray-100 dark:border-slate-700 dark:bg-slate-800 dark:text-gray-300"
+                                    >
+                                        {preset.label}
+                                    </button>
+                                ))}
+                            </div>
+                            <div className="mt-4 grid grid-cols-3 gap-3">
+                                <label className="text-xs text-gray-600 dark:text-gray-300">
+                                    <span>Input</span>
+                                    <input type="number" step="any" min="0" value={customInputPrice} onChange={e => setCustomInputPrice(e.target.value)} className="mt-1 w-full rounded-lg border border-gray-200 bg-white px-2.5 py-1.5 font-mono text-xs dark:border-slate-700 dark:bg-slate-800" />
+                                </label>
+                                <label className="text-xs text-gray-600 dark:text-gray-300">
+                                    <span>Output</span>
+                                    <input type="number" step="any" min="0" value={customOutputPrice} onChange={e => setCustomOutputPrice(e.target.value)} className="mt-1 w-full rounded-lg border border-gray-200 bg-white px-2.5 py-1.5 font-mono text-xs dark:border-slate-700 dark:bg-slate-800" />
+                                </label>
+                                <label className="text-xs text-gray-600 dark:text-gray-300">
+                                    <span>Cached</span>
+                                    <input type="number" step="any" min="0" value={customCachedPrice} onChange={e => setCustomCachedPrice(e.target.value)} className="mt-1 w-full rounded-lg border border-gray-200 bg-white px-2.5 py-1.5 font-mono text-xs dark:border-slate-700 dark:bg-slate-800" />
+                                </label>
+                            </div>
+                            <div className="mt-5 flex justify-end gap-2">
+                                <button type="button" onClick={() => setEditingPriceModel(null)} className="rounded-lg border border-gray-200 px-3 py-1.5 text-xs text-gray-600 hover:bg-gray-50 dark:border-slate-700 dark:text-gray-300">
+                                    {t('common.cancel', '取消')}
+                                </button>
+                                <button type="button" disabled={savingCustomPrice} onClick={() => void handleSaveCustomPrice()} className="rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-700 disabled:opacity-50">
+                                    {t('common.save', '保存')}
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                )}
             </div>
         </div>
     );

@@ -108,7 +108,12 @@
     "priced_subtotal": "Partial estimate",
     "total_cost": "Estimated cost",
     "cost_details": "Details",
-    "quota_used_carbon": "Carbon weekly used"
+    "quota_used_carbon": "Carbon weekly used",
+    "custom_price_title": "Custom Model Price ($ / 1M Tokens)",
+    "custom_price_saved": "Custom model price saved",
+    "invalid_price": "Please enter valid non-negative numbers",
+    "edit_custom_price": "Click to customize this model's price",
+    "click_to_set_price": "Click to set a custom price for this model"
   },
   "local_settings": {
     "title": "Settings",

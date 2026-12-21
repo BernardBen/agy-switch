@@ -77,6 +77,8 @@
     "allow-get-local-token-usage",
     "allow-get-menu-bar-usage",
     "allow-get-api-pricing",
+    "allow-get-custom-model-pricing",
+    "allow-save-custom-model-pricing",
     "allow-get-exchange-rate",
     "allow-get-account-quota-valuations",
     "allow-get-quota-cycle-history",

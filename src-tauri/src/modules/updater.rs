@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
-const RELEASE_ROOT: &str = "https://github.com/anglee0323/agy-switch/releases/tag/";
-const API_URL: &str = "https://api.github.com/repos/anglee0323/agy-switch/releases/latest";
+const RELEASE_ROOT: &str = "https://github.com/BernardBen/agy-switch/releases/tag/";
+const API_URL: &str = "https://api.github.com/repos/BernardBen/agy-switch/releases/latest";
 
 #[derive(Debug, Serialize)]
 pub struct UpdateInfo {
@@ -40,9 +40,20 @@ pub async fn check_for_updates() -> Result<UpdateInfo, String> {
         .user_agent(concat!("agy-switch/", env!("CARGO_PKG_VERSION")))
         .build().map_err(|_| "update_network_failed")?;
     let response = client.get(API_URL).header("Accept", "application/vnd.github+json")
-        .send().await.map_err(|_| "update_network_failed")?;
-    if !response.status().is_success() { return Err("update_network_failed".into()); }
-    let body = response.text().await.map_err(|_| "update_network_failed")?;
+        .send().await.map_err(|e| format!("update_network_failed: {e}"))?;
+    if response.status() == reqwest::StatusCode::NOT_FOUND {
+        let current = env!("CARGO_PKG_VERSION");
+        return Ok(UpdateInfo {
+            current_version: current.into(),
+            latest_version: format!("v{current}"),
+            has_update: false,
+            release_url: format!("{RELEASE_ROOT}v{current}"),
+        });
+    }
+    if !response.status().is_success() {
+        return Err(format!("update_network_failed: HTTP {}", response.status()));
+    }
+    let body = response.text().await.map_err(|e| format!("update_network_failed: {e}"))?;
     if body.len() > 1_000_000 { return Err("invalid_release".into()); }
     let release = serde_json::from_str(&body).map_err(|_| "invalid_release")?;
     evaluate(env!("CARGO_PKG_VERSION"), release)
@@ -82,7 +93,7 @@ fn trusted_download(version: &str, url: &str) -> bool {
     let platform = if cfg!(target_os = "macos") { "macos-arm64.app.tar.gz" }
         else if cfg!(target_os = "windows") { "windows-x64-setup.exe" }
         else { "linux-amd64.deb" };
-    url == format!("https://github.com/anglee0323/agy-switch/releases/download/v{version}/agy-switch-{version}-{platform}")
+    url == format!("https://github.com/BernardBen/agy-switch/releases/download/v{version}/agy-switch-{version}-{platform}")
 }
 
 /// Only a user-triggered command can download and install. The caller supplies no URL or path.
@@ -219,9 +230,9 @@ mod download_tests {
     #[test]
     fn updater_payload_is_pinned_to_repository_version_and_platform() {
         let suffix = if cfg!(target_os = "macos") { "macos-arm64.app.tar.gz" } else if cfg!(target_os = "windows") { "windows-x64-setup.exe" } else { "linux-amd64.deb" };
-        let valid = format!("https://github.com/anglee0323/agy-switch/releases/download/v4.9.0/agy-switch-4.9.0-{suffix}");
+        let valid = format!("https://github.com/BernardBen/agy-switch/releases/download/v4.9.0/agy-switch-4.9.0-{suffix}");
         assert!(trusted_download("4.9.0", &valid));
-        for changed in [valid.replace("anglee0323", "attacker"), valid.replace("v4.9.0", "v4.8.1"), format!("{valid}?redirect=evil"), valid.replace("https:", "http:"), "file:///tmp/update".into()] { assert!(!trusted_download("4.9.0", &changed)); }
+        for changed in [valid.replace("BernardBen", "attacker"), valid.replace("v4.9.0", "v4.8.1"), format!("{valid}?redirect=evil"), valid.replace("https:", "http:"), "file:///tmp/update".into()] { assert!(!trusted_download("4.9.0", &changed)); }
         assert!(!trusted_download("4.9.0/path", &valid));
     }
 }

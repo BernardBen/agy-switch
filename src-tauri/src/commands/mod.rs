@@ -692,6 +692,20 @@ pub async fn get_api_pricing() -> Result<crate::modules::api_pricing::ApiPricing
     crate::modules::api_pricing::get_api_pricing().await
 }
 
+/// 读取用户自定义模型单价列表
+#[tauri::command]
+pub fn get_custom_model_pricing() -> Vec<crate::modules::api_pricing::ApiPricing> {
+    crate::modules::api_pricing::load_custom_model_pricing()
+}
+
+/// 保存用户自定义模型单价并返回合并后的最新价格快照
+#[tauri::command]
+pub async fn save_custom_model_pricing(
+    prices: Vec<crate::modules::api_pricing::ApiPricing>,
+) -> Result<crate::modules::api_pricing::ApiPricingSnapshot, String> {
+    crate::modules::api_pricing::save_custom_model_pricing(prices).await
+}
+
 /// 检查 GitHub Releases 获取最新版本信息
 #[tauri::command]
 pub async fn check_for_updates() -> Result<crate::modules::updater::UpdateInfo, String> {

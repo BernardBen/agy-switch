@@ -58,54 +58,169 @@ pub fn project(summary: &LocalTokenUsageSummary, pricing: Option<&ApiPricingSnap
     }
 }
 
-pub(crate) fn pricing_keys(model: &str) -> (String, Option<String>) {
+const DISTINCT_GEMINI_VARIANTS: &[&str] = &[
+    "lite", "image", "vision", "audio", "tts", "live", "embedding", "embeddings", "robotics", "native",
+];
+
+fn is_gemini_alias_suffix(suffix: &[&str]) -> bool {
+    let distinct_variant = suffix.iter().any(|token| DISTINCT_GEMINI_VARIANTS.contains(token));
+    let mut experimental = false;
+    !distinct_variant
+        && suffix.iter().all(|token| {
+            if ["exp", "experimental", "preview", "test"].contains(token) {
+                experimental = true;
+            }
+            experimental
+                || (token.len() == 1 && token.as_bytes()[0].is_ascii_lowercase())
+                || ["high", "medium", "low", "minimal", "thinking", "tiered", "xhigh", "extra"].contains(token)
+        })
+}
+
+struct PricingKeyInfo {
+    exact: String,
+    base: Option<String>,
+    codename: Option<String>,
+    versionless: bool,
+}
+
+fn pricing_key_info(model: &str) -> PricingKeyInfo {
     // Keep this policy aligned with src/utils/modelPricing.ts.
     let model = model.to_ascii_lowercase();
     let model = model.strip_suffix("-n").unwrap_or(&model);
     static TOKENS: OnceLock<regex::Regex> = OnceLock::new();
-    static GEMINI: OnceLock<regex::Regex> = OnceLock::new();
-    let exact = TOKENS.get_or_init(|| regex::Regex::new(r"[a-z]+|[0-9]+").unwrap())
-        .find_iter(model).map(|token| token.as_str()).collect::<Vec<_>>().join("-");
-    let pattern = GEMINI.get_or_init(|| regex::Regex::new(r"^gemini-([0-9]+(?:-[0-9]+)*)-(flash(?:-lite)?|pro|argon|carbon|hydrogen|neon)(?:-(.*))?$").unwrap());
-    if let Some(gemini) = pattern.captures(&exact) {
-        let suffix: Vec<_> = gemini.get(3).map(|value| value.as_str().split('-').collect()).unwrap_or_default();
-        let distinct_variant = suffix.iter().any(|token| ["lite", "image", "vision", "audio", "tts", "live", "embedding", "embeddings", "robotics", "native"].contains(token));
-        let mut experimental = false;
-        let alias = !distinct_variant && suffix.iter().all(|token| {
-            if ["exp", "experimental", "preview", "test"].contains(token) { experimental = true; }
-            experimental || (token.len() == 1 && token.as_bytes()[0].is_ascii_lowercase())
-                || ["high", "medium", "low", "minimal", "thinking", "tiered", "xhigh", "extra"].contains(token)
-        });
-        let base = alias.then(|| format!("gemini-{}-{}", &gemini[1], &gemini[2]));
-        return (exact, base);
+    static VERSIONED_GEMINI: OnceLock<regex::Regex> = OnceLock::new();
+    static VERSIONLESS_GEMINI: OnceLock<regex::Regex> = OnceLock::new();
+    let exact = TOKENS
+        .get_or_init(|| regex::Regex::new(r"[a-z]+|[0-9]+").unwrap())
+        .find_iter(model)
+        .map(|token| token.as_str())
+        .collect::<Vec<_>>()
+        .join("-");
+    let versioned_pattern = VERSIONED_GEMINI.get_or_init(|| {
+        regex::Regex::new(r"^gemini-([0-9]+(?:-[0-9]+)*)-(flash(?:-lite)?|pro|[a-z]+)(?:-(.*))?$").unwrap()
+    });
+    if let Some(gemini) = versioned_pattern.captures(&exact) {
+        let family = &gemini[2];
+        if !DISTINCT_GEMINI_VARIANTS.contains(&family) {
+            let suffix: Vec<_> = gemini
+                .get(3)
+                .map(|value| value.as_str().split('-').collect())
+                .unwrap_or_default();
+            let alias = is_gemini_alias_suffix(&suffix);
+            let base = alias.then(|| format!("gemini-{}-{}", &gemini[1], family));
+            let codename = (alias && !["flash", "flash-lite", "pro"].contains(&family))
+                .then(|| family.to_string());
+            return PricingKeyInfo {
+                exact,
+                base,
+                codename,
+                versionless: false,
+            };
+        }
+    }
+    let versionless_pattern = VERSIONLESS_GEMINI
+        .get_or_init(|| regex::Regex::new(r"^gemini-([a-z]+)(?:-(.*))?$").unwrap());
+    if let Some(gemini) = versionless_pattern.captures(&exact) {
+        let family = &gemini[1];
+        if !["flash", "pro"].contains(&family) && !DISTINCT_GEMINI_VARIANTS.contains(&family) {
+            let suffix: Vec<_> = gemini
+                .get(2)
+                .map(|value| value.as_str().split('-').collect())
+                .unwrap_or_default();
+            let alias = is_gemini_alias_suffix(&suffix);
+            let base = alias.then(|| format!("gemini-{family}"));
+            let codename = alias.then(|| family.to_string());
+            return PricingKeyInfo {
+                exact,
+                base,
+                codename,
+                versionless: true,
+            };
+        }
     }
     let name: String = model.chars().filter(|c| c.is_ascii_alphanumeric()).collect();
     // Effort tiers and thinking use the same model's token rates. Keep the
     // version digits so fast, experimental or neighbouring models never merge.
     for suffix in ["thinking", "xhigh", "high", "medium", "low"] {
         if let Some(base) = name.strip_suffix(suffix) {
-            if ["claudeopus", "claudesonnet", "claudehaiku"].iter().any(|prefix|
-                base.strip_prefix(prefix).is_some_and(|version| !version.is_empty() && version.chars().all(|c| c.is_ascii_digit()))) {
-                return (base.to_string(), None);
+            if ["claudeopus", "claudesonnet", "claudehaiku"].iter().any(|prefix| {
+                base.strip_prefix(prefix)
+                    .is_some_and(|version| !version.is_empty() && version.chars().all(|c| c.is_ascii_digit()))
+            }) {
+                return PricingKeyInfo {
+                    exact: base.to_string(),
+                    base: None,
+                    codename: None,
+                    versionless: false,
+                };
             }
         }
     }
-    (name, None)
+    PricingKeyInfo {
+        exact: name,
+        base: None,
+        codename: None,
+        versionless: false,
+    }
+}
+
+pub(crate) fn pricing_keys(model: &str) -> (String, Option<String>) {
+    let info = pricing_key_info(model);
+    (info.exact, info.base)
 }
 
 pub(crate) fn match_model_price<'a>(model: &str, prices: &'a [ApiPricing]) -> Option<&'a ApiPricing> {
-    let entries: Vec<_> = prices.iter().map(|price| (price, pricing_keys(&price.model))).collect();
-    let (exact, base) = pricing_keys(model);
-    let mut matching: Vec<_> = entries.iter().filter(|(_, keys)| keys.0 == exact).map(|(price, _)| *price).collect();
+    let entries: Vec<_> = prices.iter().map(|price| (price, pricing_key_info(&price.model))).collect();
+    let keys = pricing_key_info(model);
+    let mut matching: Vec<_> = entries
+        .iter()
+        .filter(|(_, entry)| entry.exact == keys.exact)
+        .map(|(price, _)| *price)
+        .collect();
     if matching.is_empty() {
-        if let Some(base) = base {
-            let aliases: Vec<_> = entries.iter().filter(|(_, keys)| keys.1.as_deref() == Some(base.as_str())).collect();
-            matching = aliases.iter().filter(|(_, keys)| keys.0 == base).map(|(price, _)| *price).collect();
-            if matching.is_empty() { matching = aliases.iter().map(|(price, _)| *price).collect(); }
+        if let Some(base) = &keys.base {
+            let aliases: Vec<_> = entries
+                .iter()
+                .filter(|(_, entry)| entry.base.as_deref() == Some(base.as_str()))
+                .collect();
+            matching = aliases
+                .iter()
+                .filter(|(_, entry)| entry.exact == *base)
+                .map(|(price, _)| *price)
+                .collect();
+            if matching.is_empty() {
+                matching = aliases.iter().map(|(price, _)| *price).collect();
+            }
+        }
+    }
+    if matching.is_empty() {
+        if let Some(codename) = &keys.codename {
+            let cross: Vec<_> = entries
+                .iter()
+                .filter(|(_, entry)| {
+                    entry.codename.as_deref() == Some(codename.as_str())
+                        && (keys.versionless || entry.versionless)
+                })
+                .collect();
+            let preferred: Vec<_> = cross
+                .iter()
+                .filter(|(_, entry)| entry.base.as_deref() == Some(entry.exact.as_str()))
+                .map(|(price, _)| *price)
+                .collect();
+            matching = if !preferred.is_empty() {
+                preferred
+            } else {
+                cross.iter().map(|(price, _)| *price).collect()
+            };
         }
     }
     let price = matching.first().copied();
-    price.filter(|price| matching.len() == 1 && [price.input, price.output, price.cached].iter().all(|rate| rate.is_finite() && *rate >= 0.0))
+    price.filter(|price| {
+        matching.len() == 1
+            && [price.input, price.output, price.cached]
+                .iter()
+                .all(|rate| rate.is_finite() && *rate >= 0.0)
+    })
 }
 
 pub(crate) fn estimate(models: &[LocalTokenModel], prices: &[ApiPricing]) -> (Option<f64>, usize) {

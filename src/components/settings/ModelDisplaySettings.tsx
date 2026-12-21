@@ -21,6 +21,7 @@ interface ModelOption {
     group: 'gemini' | 'claude' | 'other';
     iconType: 'gemini' | 'claude' | 'bot';
     tag?: string;
+    isLive?: boolean;
 }
 
 // 兜底基准主模型（已预先归并多档位）
@@ -30,6 +31,7 @@ const BASELINE_CANONICAL_MODELS: ModelOption[] = [
     { id: 'gemini-4-carbon', label: 'Gemini 4 Carbon', group: 'gemini', iconType: 'gemini', tag: 'PRO' },
     { id: 'gemini-4-argon', label: 'Gemini 4 Argon', group: 'gemini', iconType: 'gemini', tag: 'PRO' },
     { id: 'gemini-4-neon', label: 'Gemini 4 Neon', group: 'gemini', iconType: 'gemini', tag: 'PRO' },
+    { id: 'gemini-helium', label: 'Gemini Helium', group: 'gemini', iconType: 'gemini', tag: 'FLASH' },
     { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen', group: 'gemini', iconType: 'gemini', tag: 'FLASH' },
     { id: 'gemini-3.1-pro', label: 'Gemini 3.1 Pro', group: 'gemini', iconType: 'gemini', tag: 'PRO' },
     { id: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash', group: 'gemini', iconType: 'gemini', tag: 'FLASH' },
@@ -67,6 +69,7 @@ export default function ModelDisplaySettings({ onClose, embedded = false }: Mode
     const [isRefreshing, setIsRefreshing] = useState(false);
     const [isRefreshingRate, setIsRefreshingRate] = useState(false);
     const [liveRate, setLiveRate] = useState<number | null>(null);
+    const [showFallbackModels, setShowFallbackModels] = useState(false);
 
     useEffect(() => {
         let mounted = true;
@@ -123,44 +126,65 @@ export default function ModelDisplaySettings({ onClose, embedded = false }: Mode
     }, [config?.pinned_quota_models?.models]);
 
     // 实时从所有账号中提取真实活跃的主模型（自动去重归并同系列 High/Medium/Low 档位）
-    const allModels = useMemo(() => {
-        const map = new Map<string, ModelOption>();
+    const { allModels, liveModelCount, hiddenFallbackCount } = useMemo(() => {
+        const liveMap = new Map<string, ModelOption>();
+        const baselineMap = new Map<string, ModelOption>(
+            BASELINE_CANONICAL_MODELS.map(bm => [bm.id, { ...bm, isLive: false }])
+        );
 
         // 1. 优先提取当前所有账号真实返回的活跃主模型
         for (const account of accounts) {
             for (const m of account.quota?.models || []) {
                 if (!m.name) continue;
                 const canonKey = getCanonicalModelKey(m.name);
-                if (!map.has(canonKey)) {
+                if (!liveMap.has(canonKey)) {
                     const label = getCanonicalModelDisplayName(canonKey);
                     const group = detectModelGroup(canonKey);
                     const iconType: ModelOption['iconType'] = group === 'claude' ? 'claude' : group === 'gemini' ? 'gemini' : 'bot';
-                    map.set(canonKey, {
+                    liveMap.set(canonKey, {
                         id: canonKey,
                         label,
                         group,
                         iconType,
                         tag: getCanonicalModelTag(canonKey),
+                        isLive: true,
                     });
                 }
             }
         }
 
-        // 2. 兜底补齐常用基准主模型
-        for (const bm of BASELINE_CANONICAL_MODELS) {
-            if (!map.has(bm.id)) {
-                map.set(bm.id, bm);
+        const hasLive = liveMap.size > 0;
+        const map = new Map<string, ModelOption>(liveMap);
+
+        // 2. 当有账号实时模型时，默认仅展示实时模型 + 已勾选模型，避免被大量历史兜底模型干扰；
+        //    无实时模型或用户展开全部时再补齐基准兜底模型。
+        let hiddenFallback = 0;
+        for (const [id, bm] of baselineMap) {
+            if (map.has(id)) continue;
+            if (!hasLive || showFallbackModels || currentPinned.includes(id)) {
+                map.set(id, bm);
+            } else {
+                hiddenFallback += 1;
             }
         }
 
-        // 3. 动态排序
-        return Array.from(map.values()).sort((a, b) => {
+        // 3. 动态排序（实时可用模型优先，其次按权重和名称）
+        const sorted = Array.from(map.values()).sort((a, b) => {
+            if (hasLive && Boolean(a.isLive) !== Boolean(b.isLive)) {
+                return a.isLive ? -1 : 1;
+            }
             const weightA = getModelSortWeight(a.id);
             const weightB = getModelSortWeight(b.id);
             if (weightA !== weightB) return weightA - weightB;
             return a.label.localeCompare(b.label);
         });
-    }, [accounts]);
+
+        return {
+            allModels: sorted,
+            liveModelCount: liveMap.size,
+            hiddenFallbackCount: hiddenFallback,
+        };
+    }, [accounts, currentPinned, showFallbackModels]);
 
     const handleToggleModel = async (canonKey: string) => {
         if (!config) return;
@@ -261,9 +285,25 @@ export default function ModelDisplaySettings({ onClose, embedded = false }: Mode
                         <span className="px-2 py-0.5 rounded-md text-xs font-semibold bg-blue-50 text-blue-600 dark:bg-blue-900/30 dark:text-blue-300">
                             {t('model_display.selected_count', { count: currentPinned.length })}
                         </span>
+                        {liveModelCount > 0 && (
+                            <span className="px-2 py-0.5 rounded-md text-xs font-medium bg-emerald-50 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300">
+                                {t('model_display.live_count', { count: liveModelCount, defaultValue: `实测 ${liveModelCount} 个` })}
+                            </span>
+                        )}
                     </div>
 
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                        {liveModelCount > 0 && (hiddenFallbackCount > 0 || showFallbackModels) && (
+                            <button
+                                type="button"
+                                onClick={() => setShowFallbackModels(v => !v)}
+                                className="px-2.5 py-1 text-xs font-medium rounded-lg border border-gray-200 dark:border-slate-700 bg-gray-50 dark:bg-slate-800 text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-slate-700 transition-colors"
+                            >
+                                {showFallbackModels
+                                    ? t('model_display.live_only', '仅看实测模型')
+                                    : t('model_display.show_all_models', { count: hiddenFallbackCount, defaultValue: `显示全部 (+${hiddenFallbackCount})` })}
+                            </button>
+                        )}
                         <button
                             type="button"
                             onClick={handleResetDefault}
@@ -338,6 +378,11 @@ export default function ModelDisplaySettings({ onClose, embedded = false }: Mode
                                                 </div>
 
                                                 <div className="flex items-center gap-2 shrink-0 ml-2">
+                                                    {liveModelCount > 0 && model.isLive === false && (
+                                                        <span className="text-[10px] font-medium px-1.5 py-0.5 rounded-md bg-amber-50 dark:bg-amber-900/30 text-amber-700 dark:text-amber-300">
+                                                            {t('model_display.not_detected', '未检测到')}
+                                                        </span>
+                                                    )}
                                                     {model.tag && (
                                                         <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-gray-200/70 dark:bg-slate-700 text-gray-600 dark:text-gray-300">
                                                             {model.tag}
